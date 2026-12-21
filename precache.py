@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -49,6 +50,40 @@ def log(msg: str):
         print(f"[{time.time() - T0:7.1f}s] {msg}", flush=True)
 
 
+_last_push = [0.0]
+
+
+def _push_progress_locked():
+    """Best-effort: пишет PROGRESS.md и пушит в ветку progress (только в CI).
+    Позволяет смотреть живой прогресс через GitHub API."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    now = time.time()
+    if now - _last_push[0] < 60:
+        return
+    _last_push[0] = now
+    try:
+        txt = (f"# Precache progress\n\n- seconds: {now - T0:.0f}\n"
+               f"- ok: {STATS['ok']}\n- skip: {STATS['skip']}\n"
+               f"- miss: {STATS['miss']}\n- fail: {STATS['fail']}\n"
+               f"- bytes: {STATS['bytes']}\n"
+               f"- failures: {len(FAILURES)}\n")
+        (ROOT / "PROGRESS.md").write_text(txt, encoding="utf-8")
+        env = dict(os.environ, GIT_AUTHOR_NAME="precache-bot",
+                   GIT_AUTHOR_EMAIL="precache@users.noreply.github.com",
+                   GIT_COMMITTER_NAME="precache-bot",
+                   GIT_COMMITTER_EMAIL="precache@users.noreply.github.com")
+        subprocess.run(["git", "add", "PROGRESS.md"], cwd=ROOT, env=env,
+                       check=True, capture_output=True, timeout=30)
+        subprocess.run(["git", "commit", "-m", "progress"], cwd=ROOT, env=env,
+                       check=False, capture_output=True, timeout=30)
+        subprocess.run(["git", "push", "origin", "HEAD:refs/heads/progress"],
+                       cwd=ROOT, env=env, check=False, capture_output=True,
+                       timeout=60)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def bump(kind: str, nbytes: int = 0, rel: str | None = None, err: str | None = None):
     with LOCK:
         STATS[kind] += 1
@@ -62,6 +97,7 @@ def bump(kind: str, nbytes: int = 0, rel: str | None = None, err: str | None = N
                   f"skip={STATS['skip']} miss={STATS['miss']} "
                   f"fail={STATS['fail']} объём={STATS['bytes'] / 1048576:.0f} МБ",
                   flush=True)
+        _push_progress_locked()
 
 
 # ---------------------------------------------------------------- скачивание
