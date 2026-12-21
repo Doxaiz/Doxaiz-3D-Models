@@ -366,6 +366,8 @@ def zip_paths(zip_path: Path, paths: list[Path], base: Path):
 
 
 def package(dist: str, cap_gb: float = 1.5, suffix: str = ""):
+    if suffix and not suffix.startswith("-"):
+        suffix = "-" + suffix  # argparse не принимает значения с «-» в начале
     dist_p = Path(dist)
     dist_p.mkdir(parents=True, exist_ok=True)
     cap = int(cap_gb * 1024 ** 3)

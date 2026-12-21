@@ -90,7 +90,7 @@ jobs:
         run: |
           SUF=""
           if [ -n "${{ inputs.shard }}" ]; then
-            SUF="-shard$(echo '${{ inputs.shard }}' | sed 's|/|of|')"
+            SUF="shard$(echo '${{ inputs.shard }}' | sed 's|/|of|')"
           fi
           python3 precache.py --package dist --suffix "$SUF"
 
