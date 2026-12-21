@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: doxaiz
+    runtime: docker
+    envVars:
+      - key: CACHE_CAP_GB
+        value: "1"
