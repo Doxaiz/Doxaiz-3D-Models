@@ -218,7 +218,9 @@ def collect():
         api_tasks.append((API_BASE, "api", f"{eu}/monsters/{m['slug']}", False))
     for key in ("archive", "animated", "static"):
         for a in actors.get(key, []):
-            api_tasks.append((API_BASE, "api", f"{eu}/actors/{a['id']}", False))
+            # У части id актёров детали нет и на самом huaxu (404 в данных
+            # апстрима — сайт показывает ошибку и на оригинале): не фейлим.
+            api_tasks.append((API_BASE, "api", f"{eu}/actors/{a['id']}", True))
 
     # ---- после api: изображения / аудио / модели (перечисление по кэшу) ----
     details = [t[2] for t in api_tasks]
