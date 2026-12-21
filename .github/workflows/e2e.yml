@@ -1,0 +1,40 @@
+name: E2E (Playwright)
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "Публичный URL сайта (Render)"
+        required: true
+        type: string
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BASE_URL: ${{ inputs.base_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Playwright
+        run: |
+          pip install playwright
+          playwright install chromium --with-deps
+
+      - name: Прогрев (Render cold start до ~50 c)
+        run: |
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 90 "$BASE_URL/" || true)
+            echo "попытка $i -> $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 10
+          done
+          echo "Сайт не проснулся"; exit 1
+
+      - name: Сьют сценариев
+        run: python3 -u test_browser.py
