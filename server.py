@@ -93,6 +93,18 @@ def _cache_get(prefix: str, rel: str, ttl: int):
     return None
 
 
+def _cache_get_stale(prefix: str, rel: str):
+    """Любой существующий файл кэша независимо от TTL — для офлайн-режима
+    (апстрим недоступен → отдаём то, что уже скачано)."""
+    fp = _cache_file(prefix, rel)
+    try:
+        if fp.is_file() and fp.stat().st_size > 0:
+            return fp
+    except OSError:
+        pass
+    return None
+
+
 def _cache_put_stream(prefix: str, rel: str, resp) -> Path | None:
     fp = _cache_file(prefix, rel)
     try:
@@ -273,15 +285,25 @@ class Handler(SimpleHTTPRequestHandler):
                 else:
                     raise
         except ProxyError as e:
-            body = f'{{"status":"error","proxy":"{e.code}","message":"{e.msg}"}}'.encode()
-            self.send_response(e.code if e.code in (404, 403, 400, 502, 504) else 502)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            if method == "GET":
-                self.wfile.write(body)
-            return
+            # Офлайн-режим: апстрим недоступен → отдаём просроченный кэш,
+            # если он есть (сайт полностью работает с диска).
+            prefix = "res" if base.startswith("https://assets") else "api"
+            stale = _cache_get_stale(prefix, rel)
+            if stale is not None:
+                ctype = mimetypes.guess_type(rel)[0]
+                if not ctype:
+                    ctype = "application/json" if prefix == "api" else "application/octet-stream"
+                fp, status, extra = open(stale, "rb"), 200, {"X-Cache": "STALE", "Content-Type": ctype}
+            else:
+                body = f'{{"status":"error","proxy":"{e.code}","message":"{e.msg}"}}'.encode()
+                self.send_response(e.code if e.code in (404, 403, 400, 502, 504) else 502)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                if method == "GET":
+                    self.wfile.write(body)
+                return
 
         try:
             try:

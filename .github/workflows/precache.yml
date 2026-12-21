@@ -1,0 +1,67 @@
+name: Precache (офлайн-бандл)
+
+on:
+  workflow_dispatch:
+    inputs:
+      phases:
+        description: "Фазы: all | api,images,audio,models (список через запятую)"
+        required: true
+        default: "all"
+      package:
+        description: "Упаковать cache/ в zip и залить в релиз offline-cache"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  precache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Повторный запуск продолжает скачивание (если кэш ещё в лимите GitHub).
+      - name: Восстановить кэш прошлого прогона
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: precache-v1-${{ github.run_id }}
+          restore-keys: |
+            precache-v1-
+
+      - name: Скачивание зеркала huaxu
+        run: python3 -u precache.py --phases "${{ inputs.phases }}"
+
+      - name: E2E против локального сервера с тёплым кэшем
+        if: ${{ inputs.phases == 'all' }}
+        run: |
+          pip install playwright
+          playwright install chromium --with-deps
+          PORT=8123 python3 server.py > /tmp/srv.log 2>&1 &
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8123/ || true)
+            [ "$code" = "200" ] && break
+            sleep 1
+          done
+          python3 -u test_browser.py http://127.0.0.1:8123
+
+      - name: Упаковка в zip-части
+        if: ${{ inputs.package }}
+        run: python3 precache.py --package dist
+
+      - name: Заливка частей в релиз offline-cache
+        if: ${{ inputs.package }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view offline-cache > /dev/null 2>&1 || \
+            gh release create offline-cache \
+              --title "Doxaiz — офлайн-бандл кэша" \
+              --notes "Скачайте все zip-части и распакуйте их в папку сайта (рядом с server.py) — появится папка cache/. Запуск: python3 server.py → http://127.0.0.1:8123. Работает без VPN, без интернета и без Render: модели, картинки, звук и данные отдаются с диска."
+          gh release upload offline-cache dist/*.zip --clobber

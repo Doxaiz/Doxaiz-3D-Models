@@ -1,0 +1,13 @@
+# локальное окружение и артефакты
+.venv/
+__pycache__/
+*.pyc
+
+# офлайн-кэш huaxu (скачивается precache.py, в git не попадает)
+cache/
+dist/
+precache_report.json
+
+# служебное
+nohup.out
+doxaiz-deploy.*
