@@ -11,7 +11,8 @@ import shutil
 
 from flask import Flask, Response, request, send_from_directory
 
-from server import _RANGE_RE, _cache_file, _upstream_fetch, UPSTREAMS, ProxyError, WWW
+from server import (_RANGE_RE, _cache_file, _cache_get_stale, _upstream_fetch,
+                    UPSTREAMS, ProxyError, WWW)
 
 app = Flask(__name__)
 
@@ -91,10 +92,19 @@ def proxy_response(base, rel, ttl, method):
             else:
                 raise
     except ProxyError as e:
-        body = json.dumps({"status": "error", "proxy": e.code, "message": e.msg}).encode()
-        code = e.code if e.code in (404, 403, 400, 502, 504) else 502
-        return Response(body, status=code, content_type="application/json",
-                        headers={"Access-Control-Allow-Origin": "*"})
+        # Офлайн-режим: апстрим недоступен → отдаём просроченный кэш с диска.
+        prefix = "res" if base.startswith("https://assets") else "api"
+        stale = _cache_get_stale(prefix, rel)
+        if stale is None:
+            body = json.dumps({"status": "error", "proxy": e.code, "message": e.msg}).encode()
+            code = e.code if e.code in (404, 403, 400, 502, 504) else 502
+            return Response(body, status=code, content_type="application/json",
+                            headers={"Access-Control-Allow-Origin": "*"})
+        import mimetypes as _mt
+        ctype = _mt.guess_type(rel)[0]
+        if not ctype:
+            ctype = "application/json" if prefix == "api" else "application/octet-stream"
+        fp, status, extra = open(stale, "rb"), 200, {"X-Cache": "STALE", "Content-Type": ctype}
 
     size = _file_size(fp)
     headers = {"Accept-Ranges": "bytes", "Cache-Control": _asset_cc(rel)}
