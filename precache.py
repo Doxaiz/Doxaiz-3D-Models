@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -77,7 +78,8 @@ def _push_progress_locked():
                        check=True, capture_output=True, timeout=30)
         subprocess.run(["git", "commit", "-m", "progress"], cwd=ROOT, env=env,
                        check=False, capture_output=True, timeout=30)
-        subprocess.run(["git", "push", "origin", "HEAD:refs/heads/progress"],
+        subprocess.run(["git", "push", "--force", "origin",
+                        "HEAD:refs/heads/progress"],
                        cwd=ROOT, env=env, check=False, capture_output=True,
                        timeout=60)
     except Exception:  # noqa: BLE001
@@ -105,8 +107,11 @@ def fetch_one(base: str, prefix: str, rel: str, allow_404: bool = False,
               force: bool = False, retries: int =3) -> str:
     """Скачивает base+rel в кэш (если файла нет). Возвращает статус:
     ok | skip | miss (404 и allow_404) | fail.
-    Порядок аргументов важен: задачи передают allow_404 4-м позиционным."""
-    fp = _cache_file(prefix, rel)
+    Порядок аргументов важен: задачи передают allow_404 4-м позиционным.
+    Путь кодируется как это делает браузер (пробелы и пр. → %XX), и в кэш
+    кладётся именно закодированный ключ — так же его запрашивает прокси."""
+    rel_q = urllib.parse.quote(rel, safe="/")
+    fp = _cache_file(prefix, rel_q)
     try:
         if not force and fp.is_file() and fp.stat().st_size > 0:
             bump("skip")
@@ -114,7 +119,7 @@ def fetch_one(base: str, prefix: str, rel: str, allow_404: bool = False,
     except OSError:
         pass
 
-    url = base + rel.lstrip("/")
+    url = base + rel_q.lstrip("/")
     last_err = ""
     for attempt in range(retries):
         try:
@@ -302,8 +307,9 @@ def phase_models(targets: list[str], workers: int, force: bool =False):
     file_tasks: list[tuple[str, str, str, bool]] = []
     for t in targets:
         try:
-            mf = json.loads(_cache_file("res", f"models/{t}/manifest.json")
-                            .read_text(encoding="utf-8"))
+            mf = json.loads(_cache_file(
+                "res", urllib.parse.quote(f"models/{t}/manifest.json", safe="/"))
+                .read_text(encoding="utf-8"))
         except Exception as e:  # noqa: BLE001
             FAILURES.append((f"models/{t}/manifest.json", f"parse: {e}"))
             STATS["fail"] += 1

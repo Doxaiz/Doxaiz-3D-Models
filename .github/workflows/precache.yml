@@ -102,5 +102,5 @@ jobs:
           gh release view offline-cache > /dev/null 2>&1 || \
             gh release create offline-cache \
               --title "Doxaiz — офлайн-бандл кэша" \
-              --notes "Скачайте все zip-части и распакуйте их в папку сайта (рядом с server.py) — появится папка cache/. Запуск: python3 server.py → http://127.0.0.1:8123. Работает без VPN, без интернета и без Render."
+              --notes "Скачайте все zip-части и распакуйте их в папку сайта (рядом с server.py) — появится папка cache/. Запуск: python3 server.py → http://127.0.0.1:8123. Работает без VPN, без интернета и без Render." || true
           gh release upload offline-cache dist/*.zip --clobber
