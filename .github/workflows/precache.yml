@@ -11,6 +11,10 @@ on:
         description: "Упаковать cache/ в zip и залить в релиз offline-cache"
         type: boolean
         default: true
+      shard:
+        description: "Часть задач i/n (напр. 1/4) — параллелит зеркало на несколько раннеров. Пусто = всё."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -41,15 +45,15 @@ jobs:
 
       - name: "Фаза: images"
         if: ${{ contains(inputs.phases, 'all') || contains(inputs.phases, 'images') }}
-        run: python3 -u precache.py --phases images
+        run: python3 -u precache.py --phases images ${{ inputs.shard && format('--shard {0}', inputs.shard) || '' }}
 
       - name: "Фаза: audio"
         if: ${{ contains(inputs.phases, 'all') || contains(inputs.phases, 'audio') }}
-        run: python3 -u precache.py --phases audio
+        run: python3 -u precache.py --phases audio ${{ inputs.shard && format('--shard {0}', inputs.shard) || '' }}
 
       - name: "Фаза: models"
         if: ${{ contains(inputs.phases, 'all') || contains(inputs.phases, 'models') }}
-        run: python3 -u precache.py --phases models
+        run: python3 -u precache.py --phases models ${{ inputs.shard && format('--shard {0}', inputs.shard) || '' }}
 
       - name: "Ошибки скачивания (аннотации)"
         if: failure()
@@ -68,7 +72,7 @@ jobs:
           EOF
 
       - name: E2E против локального сервера с тёплым кэшем
-        if: ${{ contains(inputs.phases, 'all') && success() }}
+        if: ${{ contains(inputs.phases, 'all') && inputs.shard == '' && success() }}
         run: |
           pip install playwright
           playwright install chromium --with-deps
@@ -83,7 +87,12 @@ jobs:
 
       - name: Упаковка в zip-части
         if: ${{ inputs.package && success() }}
-        run: python3 precache.py --package dist
+        run: |
+          SUF=""
+          if [ -n "${{ inputs.shard }}" ]; then
+            SUF="-shard$(echo '${{ inputs.shard }}' | sed 's|/|of|')"
+          fi
+          python3 precache.py --package dist --suffix "$SUF"
 
       - name: Заливка частей в релиз offline-cache
         if: ${{ inputs.package && success() }}
