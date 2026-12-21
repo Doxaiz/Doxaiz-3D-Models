@@ -335,6 +335,20 @@ def dir_size(p: Path) -> int:
     return total
 
 
+def apply_shard(items, shard: str, key=lambda t: t[2]):
+    """Детерминированная часть задач: idx % n == i после сортировки.
+    Позволяет распараллелить зеркало на несколько раннеров (разные IP,
+    меньше диск на каждый). api не шардируется (нужен целиком для перечисления)."""
+    if not shard:
+        return items
+    i, n = (int(x) for x in shard.split("/"))
+    if not (1 <= i <= n >= 1):
+        raise ValueError(f"шард должен быть вида i/n с 1<=i<=n, получено {shard!r}")
+    i -= 1  # пользователь нумерует с1
+    ordered = sorted(items, key=key)
+    return [t for idx, t in enumerate(ordered) if idx % n == i]
+
+
 def zip_paths(zip_path: Path, paths: list[Path], base: Path):
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
         for p in paths:
@@ -342,7 +356,7 @@ def zip_paths(zip_path: Path, paths: list[Path], base: Path):
                 z.write(p, p.relative_to(base))
 
 
-def package(dist: str, cap_gb: float = 1.5):
+def package(dist: str, cap_gb: float = 1.5, suffix: str = ""):
     dist_p = Path(dist)
     dist_p.mkdir(parents=True, exist_ok=True)
     cap = int(cap_gb * 1024 ** 3)
@@ -351,13 +365,14 @@ def package(dist: str, cap_gb: float = 1.5):
 
     api_files = [f for f in (CACHE / "api").rglob("*") if f.is_file()]
     if api_files:
+        # имя без суффикса: повторные шарды перезаписывают одинаковым (--clobber)
         z = dist_p / "doxaiz-cache-api.zip"
         zip_paths(z, api_files, base)
         made.append(z)
 
     media_files = [f for f in (CACHE / "res" / "glb").rglob("*") if f.is_file()]
     if media_files:
-        z = dist_p / "doxaiz-cache-media.zip"
+        z = dist_p / f"doxaiz-cache-media{suffix}.zip"
         zip_paths(z, media_files, base)
         made.append(z)
 
@@ -370,7 +385,7 @@ def package(dist: str, cap_gb: float = 1.5):
         except OSError:
             continue
         if chunk and chunk_size + sz > cap:
-            z = dist_p / f"doxaiz-cache-models-{idx:02d}.zip"
+            z = dist_p / f"doxaiz-cache-models{suffix}-{idx:02d}.zip"
             zip_paths(z, chunk, base)
             made.append(z)
             idx += 1
@@ -378,7 +393,7 @@ def package(dist: str, cap_gb: float = 1.5):
         chunk.append(f)
         chunk_size += sz
     if chunk:
-        z = dist_p / f"doxaiz-cache-models-{idx:02d}.zip"
+        z = dist_p / f"doxaiz-cache-models{suffix}-{idx:02d}.zip"
         zip_paths(z, chunk, base)
         made.append(z)
 
@@ -397,11 +412,13 @@ def main():
     ap.add_argument("--force", action="store_true", help="перекачать всё")
     ap.add_argument("--list", action="store_true", help="только перечислить задачи")
     ap.add_argument("--package", metavar="DIST", help="упаковать cache/ в DIST/*.zip")
+    ap.add_argument("--shard", default="", help="i/n — часть images/audio/models (api всегда целиком)")
+    ap.add_argument("--suffix", default="", help="суффикс имён zip при упаковке, напр. -shard1of4")
     ap.add_argument("--allow-failures", action="store_true")
     args = ap.parse_args()
 
     if args.package:
-        package(args.package)
+        package(args.package, suffix=args.suffix)
         return 0
 
     wanted = (["api", "images", "audio", "models"]
@@ -424,18 +441,27 @@ def main():
         print(f"image-путей: {len(tasks['_img_paths'])}")
         print(f"голосовых файлов: {len(tasks['_voice_paths'])}")
         print(f"деталей API: {len(tasks['_details'])}")
+        if args.shard:
+            print(f"шард {args.shard}: images={len(apply_shard(tasks['images'], args.shard))} "
+                  f"audio={len(apply_shard(tasks['audio'], args.shard))} "
+                  f"models={len(apply_shard(tasks['_targets'], args.shard, key=lambda s: s))}")
         return 0
+
+    if args.shard:
+        log(f"шард: {args.shard} (api — целиком)")
 
     if "api" in wanted:
         run_tasks("api", tasks["api"], args.workers)
         # перечисление остальных фаз — по свежескачанным деталям
         tasks = collect()
     if "images" in wanted:
-        run_tasks("images", tasks["images"], max(args.workers, 10))
+        run_tasks("images", apply_shard(tasks["images"], args.shard),
+                  max(args.workers, 10))
     if "audio" in wanted:
-        run_tasks("audio", tasks["audio"], args.workers)
+        run_tasks("audio", apply_shard(tasks["audio"], args.shard), args.workers)
     if "models" in wanted:
-        phase_models(tasks["_targets"], args.workers)
+        phase_models(apply_shard(tasks["_targets"], args.shard, key=lambda s: s),
+                     args.workers)
 
     report = {
         "seconds": round(time.time() - T0, 1),
