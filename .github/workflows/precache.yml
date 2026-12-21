@@ -26,7 +26,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Повторный запуск продолжает скачивание (если кэш ещё в лимите GitHub).
       - name: Восстановить кэш прошлого прогона
         uses: actions/cache@v4
         with:
@@ -35,11 +34,41 @@ jobs:
           restore-keys: |
             precache-v1-
 
-      - name: Скачивание зеркала huaxu
-        run: python3 -u precache.py --phases "${{ inputs.phases }}"
+      # Каждая фаза — отдельный шаг: видно, на чём именно идёт прогресс.
+      - name: "Фаза: api"
+        if: ${{ contains(inputs.phases, 'all') || contains(inputs.phases, 'api') }}
+        run: python3 -u precache.py --phases api
+
+      - name: "Фаза: images"
+        if: ${{ contains(inputs.phases, 'all') || contains(inputs.phases, 'images') }}
+        run: python3 -u precache.py --phases images
+
+      - name: "Фаза: audio"
+        if: ${{ contains(inputs.phases, 'all') || contains(inputs.phases, 'audio') }}
+        run: python3 -u precache.py --phases audio
+
+      - name: "Фаза: models"
+        if: ${{ contains(inputs.phases, 'all') || contains(inputs.phases, 'models') }}
+        run: python3 -u precache.py --phases models
+
+      - name: "Ошибки скачивания (аннотации)"
+        if: failure()
+        run: |
+          python3 - <<'EOF'
+          import json, pathlib
+          p = pathlib.Path("precache_report.json")
+          if p.exists():
+              r = json.loads(p.read_text())
+              print(f"::error::Скачивание: fail={r['failure_count']}, ok={r['stats']['ok']}, "
+                    f"bytes={r['stats']['bytes']}")
+              for rel, err in r["failures"][:20]:
+                  print(f"::error::{rel}: {err}")
+          else:
+              print("::error::precache_report.json не создан")
+          EOF
 
       - name: E2E против локального сервера с тёплым кэшем
-        if: ${{ inputs.phases == 'all' }}
+        if: ${{ contains(inputs.phases, 'all') && success() }}
         run: |
           pip install playwright
           playwright install chromium --with-deps
@@ -49,19 +78,20 @@ jobs:
             [ "$code" = "200" ] && break
             sleep 1
           done
-          python3 -u test_browser.py http://127.0.0.1:8123
+          python3 -u test_browser.py http://127.0.0.1:8123 || {
+            echo "::error::E2E-сьют не прошёл (см. шаг выше)"; exit 1; }
 
       - name: Упаковка в zip-части
-        if: ${{ inputs.package }}
+        if: ${{ inputs.package && success() }}
         run: python3 precache.py --package dist
 
       - name: Заливка частей в релиз offline-cache
-        if: ${{ inputs.package }}
+        if: ${{ inputs.package && success() }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release view offline-cache > /dev/null 2>&1 || \
             gh release create offline-cache \
               --title "Doxaiz — офлайн-бандл кэша" \
-              --notes "Скачайте все zip-части и распакуйте их в папку сайта (рядом с server.py) — появится папка cache/. Запуск: python3 server.py → http://127.0.0.1:8123. Работает без VPN, без интернета и без Render: модели, картинки, звук и данные отдаются с диска."
+              --notes "Скачайте все zip-части и распакуйте их в папку сайта (рядом с server.py) — появится папка cache/. Запуск: python3 server.py → http://127.0.0.1:8123. Работает без VPN, без интернета и без Render."
           gh release upload offline-cache dist/*.zip --clobber
