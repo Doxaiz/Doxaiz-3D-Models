@@ -101,10 +101,11 @@ def bump(kind: str, nbytes: int = 0, rel: str | None = None, err: str | None = N
 
 
 # ---------------------------------------------------------------- скачивание
-def fetch_one(base: str, prefix: str, rel: str, force: bool = False,
-              allow_404: bool = False, retries: int = 3) -> str:
+def fetch_one(base: str, prefix: str, rel: str, allow_404: bool = False,
+              force: bool = False, retries: int =3) -> str:
     """Скачивает base+rel в кэш (если файла нет). Возвращает статус:
-    ok | skip | miss (404 и allow_404) | fail."""
+    ok | skip | miss (404 и allow_404) | fail.
+    Порядок аргументов важен: задачи передают allow_404 4-м позиционным."""
     fp = _cache_file(prefix, rel)
     try:
         if not force and fp.is_file() and fp.stat().st_size > 0:
@@ -151,7 +152,7 @@ def fetch_one(base: str, prefix: str, rel: str, force: bool = False,
 
 
 def run_tasks(phase: str, tasks: list[tuple[str, str, str, bool]],
-              workers: int = 8):
+              workers: int = 8, force: bool = False):
     """tasks: (base, prefix, rel, allow_404)."""
     if not tasks:
         log(f"{phase}: нет задач")
@@ -159,7 +160,7 @@ def run_tasks(phase: str, tasks: list[tuple[str, str, str, bool]],
     log(f"{phase}: {len(tasks)} задач, потоков={workers}")
     done = 0
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = {ex.submit(fetch_one, *t): t[2] for t in tasks}
+        futs = {ex.submit(fetch_one, *t, force=force): t[2] for t in tasks}
         for fut in as_completed(futs):
             fut.result()
             done += 1
@@ -294,10 +295,10 @@ def collect():
     }
 
 
-def phase_models(targets: list[str], workers: int):
+def phase_models(targets: list[str], workers: int, force: bool =False):
     """Скачивает манифесты, затем .glb и клипы для каждой модели."""
     run_tasks("models:manifest", [(RES_BASE, "res", f"models/{t}/manifest.json", False)
-                                  for t in targets], workers)
+                                  for t in targets], workers, force=force)
     file_tasks: list[tuple[str, str, str, bool]] = []
     for t in targets:
         try:
@@ -322,7 +323,7 @@ def phase_models(targets: list[str], workers: int):
         if t[2] not in seen:
             seen.add(t[2])
             uniq.append(t)
-    run_tasks("models:files", uniq, workers)
+    run_tasks("models:files", uniq, workers, force=force)
 
 
 # ---------------------------------------------------------------- упаковка
@@ -453,17 +454,18 @@ def main():
         log(f"шард: {args.shard} (api — целиком)")
 
     if "api" in wanted:
-        run_tasks("api", tasks["api"], args.workers)
+        run_tasks("api", tasks["api"], args.workers, force=args.force)
         # перечисление остальных фаз — по свежескачанным деталям
         tasks = collect()
     if "images" in wanted:
         run_tasks("images", apply_shard(tasks["images"], args.shard),
-                  max(args.workers, 10))
+                  max(args.workers, 10), force=args.force)
     if "audio" in wanted:
-        run_tasks("audio", apply_shard(tasks["audio"], args.shard), args.workers)
+        run_tasks("audio", apply_shard(tasks["audio"], args.shard), args.workers,
+                  force=args.force)
     if "models" in wanted:
         phase_models(apply_shard(tasks["_targets"], args.shard, key=lambda s: s),
-                     args.workers)
+                     args.workers, force=args.force)
 
     report = {
         "seconds": round(time.time() - T0, 1),
