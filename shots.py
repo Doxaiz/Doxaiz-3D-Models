@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Скриншоты сайта для визуальной диагностики (запускается на CI)."""
+import sys
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+BASE = "http://127.0.0.1:8123"
+OUT = Path("shots")
+OUT.mkdir(exist_ok=True)
+console_log: list[str] = []
+
+
+def shot(page, name: str):
+    page.screenshot(path=str(OUT / f"{name}.png"))
+    print(f"shot {name}")
+
+
+def main() -> int:
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--use-gl=angle", "--enable-webgl"])
+        ctx = browser.new_context(viewport={"width": 1600, "height": 1000})
+        page = ctx.new_page()
+        page.on("console", lambda m: console_log.append(f"[{m.type}] {m.text[:400]}"))
+        page.on("pageerror", lambda e: console_log.append(f"[pageerror] {e}"))
+
+        # главная
+        page.goto(f"{BASE}/", wait_until="domcontentloaded")
+        page.wait_for_selector(".sect-card", timeout=30_000)
+        page.wait_for_timeout(1_500)
+        shot(page, "01-home")
+
+        # каталог конструктов
+        page.goto(f"{BASE}/#/constructs", wait_until="domcontentloaded")
+        page.wait_for_selector("#grid a.card", timeout=30_000)
+        page.wait_for_timeout(2_000)
+        shot(page, "02-constructs")
+
+        # страница персонажа
+        page.goto(f"{BASE}/#/constructs/kurumi-tokisaki", wait_until="domcontentloaded")
+        page.wait_for_selector("h1", timeout=30_000)
+        page.wait_for_selector('a.btn3d[href*="#/model/construct/"]', timeout=30_000)
+        page.wait_for_timeout(1_500)
+        shot(page, "03-detail")
+
+        # 3D-модель: загрузка + несколько кадров анимации
+        page.locator('a.btn3d[href*="#/model/construct/"]').first.click()
+        page.wait_for_selector("#state-sel option", timeout=120_000)
+        try:
+            page.wait_for_function(
+                "() => { const o = document.getElementById('ovl');"
+                " return o && o.classList.contains('hidden'); }",
+                timeout=120_000)
+        except Exception as e:  # noqa: BLE001
+            console_log.append(f"[wait] ovl: {e}")
+        page.wait_for_timeout(2_000)
+        shot(page, "04-model-t0")
+        page.wait_for_timeout(3_000)
+        shot(page, "05-model-t3")
+        page.wait_for_timeout(3_000)
+        shot(page, "06-model-t6")
+
+        # смена состояния (второй пункт)
+        opts = page.locator("#state-sel option")
+        if opts.count() >= 2:
+            page.locator("#state-sel").select_option(index=1)
+            page.wait_for_timeout(2_500)
+            shot(page, "07-model-state2")
+
+        # голосовые
+        page.goto(f"{BASE}/#/voices/kurumi-tokisaki", wait_until="domcontentloaded")
+        page.wait_for_selector(".voice-line .play", timeout=60_000)
+        page.wait_for_timeout(1_500)
+        shot(page, "08-voices")
+
+        (OUT / "console.txt").write_text("\n".join(console_log), encoding="utf-8")
+        print(f"console lines: {len(console_log)}")
+        browser.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
