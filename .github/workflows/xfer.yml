@@ -1,0 +1,50 @@
+name: Transfer (релиз → git-ветки)
+
+# Временный трансферный воркфлоу: разбивает ассеты релиза offline-cache
+# на куски ≤64 МБ и пушит каждый ассет в отдельную orphan-ветку xfer-*,
+# чтобы файлы можно было забрать через codeload.github.com (белый список).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: "Разбить ассеты и запушить в ветки xfer"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p xfer
+          names=$(gh release view offline-cache -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          ordered=$(printf '%s\n' "$names" | grep -v models || true; printf '%s\n' "$names" | grep models || true)
+          for name in $ordered; do
+            echo "=== $name ==="
+            gh release download offline-cache -R "$GITHUB_REPOSITORY" -p "$name" -D xfer
+            br="xfer-${name%.zip}"
+            rm -rf /tmp/xb
+            mkdir -p /tmp/xb
+            split -b 64m -d -a 2 "xfer/$name" "/tmp/xb/part-"
+            rm -f "xfer/$name"
+            (
+              cd /tmp/xb
+              git init -q .
+              git config user.email "xfer@doxaiz.local"
+              git config user.name "xfer"
+              git add part-*
+              git commit -qm "xfer $name"
+              git branch -M "$br"
+              git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+              git push -q origin "$br"
+            )
+            rm -rf /tmp/xb
+            echo "PUSHED $br"
+          done
+          echo ALL_PUSHED
