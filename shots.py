@@ -13,12 +13,12 @@ console_log: list[str] = []
 
 def shot(page, name: str):
     page.screenshot(path=str(OUT / f"{name}.png"))
-    print(f"shot {name}")
+    print(f"::notice::shot {name}")
 
 
 def main() -> int:
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(args=["--use-gl=angle", "--enable-webgl"])
+        browser = pw.chromium.launch()
         ctx = browser.new_context(viewport={"width": 1600, "height": 1000})
         page = ctx.new_page()
         page.on("console", lambda m: console_log.append(f"[{m.type}] {m.text[:400]}"))
@@ -80,4 +80,15 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        code = main()
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        tb = traceback.format_exc()
+        Path("shots").mkdir(exist_ok=True)
+        (Path("shots") / "console.txt").write_text(
+            "\n".join(console_log) + "\n\nFATAL:\n" + tb, encoding="utf-8")
+        print(f"::error::shots failed: {e}")
+        print(tb)
+        code = 1
+    sys.exit(code)
