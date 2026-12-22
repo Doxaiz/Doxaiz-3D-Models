@@ -1,9 +1,9 @@
 # Precache progress
 
-- seconds: 60
-- ok: 2593
+- seconds: 120
+- ok: 5587
 - skip: 2592
 - miss: 206
 - fail: 0
-- bytes: 252312286
+- bytes: 540849663
 - failures: 0
