@@ -44,8 +44,22 @@ def main() -> int:
         shot(page, "03-detail")
 
         # 3D-модель: загрузка + несколько кадров анимации
+        import time as _t
         page.locator('a.btn3d[href*="#/model/construct/"]').first.click()
-        page.wait_for_selector("#state-sel option", timeout=300_000)
+        deadline = _t.time() + 300
+        prog = "(нет данных)"
+        while _t.time() < deadline:
+            if page.locator("#state-sel option").count():
+                break
+            try:
+                prog = page.locator(".stage-overlay .box").inner_text(timeout=1000)
+                prog = prog.replace("\n", " | ")[:160]
+            except Exception:  # noqa: BLE001
+                prog = "(оверлей скрыт или отсутствует)"
+            print(f"::notice::model wait: {prog}")
+            page.wait_for_timeout(10_000)
+        else:
+            raise RuntimeError(f"модель не готова за 300с: {prog}")
         try:
             page.wait_for_function(
                 "() => { const o = document.getElementById('ovl');"
