@@ -44,12 +44,22 @@ def _cache_file(prefix_key: str, rel: str) -> Path:
         # файл-список не конфликтовал с одноимённым каталогом слагов.
         rel += ".dat"
     p = CACHE / prefix_key / rel
-    # защита от выхода за пределы кэша
+    # защита от выхода за пределы кэша (+ разрешённые tmpfs-корни:
+    # при нехватке диска часть кэша переезжает в /dev/shm через симлинки)
     try:
         p.resolve().relative_to((CACHE / prefix_key).resolve())
     except ValueError:
-        digest = hashlib.sha256(rel.encode()).hexdigest()
-        p = CACHE / prefix_key / digest
+        ok = False
+        for root in filter(None, os.environ.get("CACHE_EXTRA_ROOTS", "/dev/shm/dx").split(":")):
+            try:
+                p.resolve().relative_to(Path(root).resolve())
+                ok = True
+                break
+            except (ValueError, OSError):
+                continue
+        if not ok:
+            digest = hashlib.sha256(rel.encode()).hexdigest()
+            p = CACHE / prefix_key / digest
     return p
 
 
