@@ -761,6 +761,7 @@ export class ModelViewer {
 
     this.frames = (this.frames || 0) + 1;
     if (this.loaded && this.mixer) {
+      if (this.springSystem && this.prefs.springs) this.springSystem.restoreBind();
       this.mixer.update(dt);
       this._applyMorphOverrides();
       this.gltf.scene.updateMatrixWorld(true);
