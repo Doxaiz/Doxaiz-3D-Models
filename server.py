@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Локальный сервер-зеркало Huaxu Wiki: статика + прокси к api/assets.huaxu.app с дисковым кэшем."""
 import hashlib
+import io
 import mimetypes
 import os
 import re
@@ -9,6 +10,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
+from urllib.parse import quote, unquote
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -82,26 +85,43 @@ def _evict_if_needed():
         pass
 
 
+def _local_candidates(rel: str):
+    """Формы одного относительного пути для поиска в локальном кэше/архиве.
+
+    Запрос приходит URL-кодированным (Base%20Layer), а на диске файл может
+    лежать как в декодированном виде («Base Layer»), так и без пробелов
+    (BaseLayer — так качал precache) или даже с литеральным %20.
+    """
+    out = [rel]
+    u = unquote(rel)
+    for c in (u, u.replace(" ", ""), quote(u, safe="/")):
+        if c not in out:
+            out.append(c)
+    return out
+
+
 def _cache_get(prefix: str, rel: str, ttl: int):
-    fp = _cache_file(prefix, rel)
-    try:
-        st = fp.stat()
-        if time.time() - st.st_mtime < ttl and st.st_size > 0:
-            return fp
-    except OSError:
-        pass
+    for cand in _local_candidates(rel):
+        fp = _cache_file(prefix, cand)
+        try:
+            st = fp.stat()
+            if time.time() - st.st_mtime < ttl and st.st_size > 0:
+                return fp
+        except OSError:
+            pass
     return None
 
 
 def _cache_get_stale(prefix: str, rel: str):
     """Любой существующий файл кэша независимо от TTL — для офлайн-режима
     (апстрим недоступен → отдаём то, что уже скачано)."""
-    fp = _cache_file(prefix, rel)
-    try:
-        if fp.is_file() and fp.stat().st_size > 0:
-            return fp
-    except OSError:
-        pass
+    for cand in _local_candidates(rel):
+        fp = _cache_file(prefix, cand)
+        try:
+            if fp.is_file() and fp.stat().st_size > 0:
+                return fp
+        except OSError:
+            pass
     return None
 
 
@@ -211,6 +231,100 @@ def _serve_range(wfile, fp, size, rng: str, extra_headers: dict):
     return True
 
 
+# ---- голоса из аудио-архива (zip может быть разрезан: /dev/shm + диск) -----
+_AUDIO_LOCK = threading.Lock()
+_AUDIO_ZF = None
+_AUDIO_TRIED = False
+
+
+class _ConcatFile:
+    """Виртуальный seek/read/tell-файл, склеенный из нескольких частей."""
+
+    def __init__(self, paths):
+        self._parts = []
+        off = 0
+        for p in paths:
+            f = open(p, "rb")
+            f.seek(0, 2)
+            sz = f.tell()
+            f.seek(0)
+            self._parts.append((f, off, sz))
+            off += sz
+        self._size = off
+        self._pos = 0
+
+    def seek(self, pos, whence=0):
+        if whence == 0:
+            self._pos = pos
+        elif whence == 1:
+            self._pos += pos
+        else:
+            self._pos = self._size + pos
+        return self._pos
+
+    def tell(self):
+        return self._pos
+
+    def seekable(self):
+        return True
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = self._size - self._pos
+        n = min(n, self._size - self._pos)
+        if n <= 0:
+            return b""
+        out = bytearray()
+        pos = self._pos
+        for f, off, sz in self._parts:
+            if pos >= off + sz:
+                continue
+            f.seek(max(0, pos - off))
+            take = min(n - len(out), off + sz - max(pos, off))
+            out += f.read(take)
+            pos = max(pos, off) + take
+            if len(out) >= n:
+                break
+        self._pos = pos
+        return bytes(out)
+
+
+def _audio_zip():
+    """Аудио-архив: cache/doxaiz-audio.zip целиком либо части z00+z01."""
+    global _AUDIO_ZF, _AUDIO_TRIED
+    if _AUDIO_TRIED:
+        return _AUDIO_ZF
+    with _AUDIO_LOCK:
+        if _AUDIO_TRIED:
+            return _AUDIO_ZF
+        _AUDIO_TRIED = True
+        whole = CACHE / "doxaiz-audio.zip"
+        p0 = Path("/dev/shm/doxaiz-audio.z00")
+        p1 = CACHE / "doxaiz-audio.z01"
+        try:
+            if whole.exists():
+                _AUDIO_ZF = zipfile.ZipFile(whole)
+            elif p0.exists() and p1.exists():
+                _AUDIO_ZF = zipfile.ZipFile(_ConcatFile([p0, p1]))
+        except Exception:
+            _AUDIO_ZF = None
+    return _AUDIO_ZF
+
+
+def _audio_zip_read(rel):
+    """Читает res-путь из аудио-архива; None, если файла там нет."""
+    zf = _audio_zip()
+    if zf is None:
+        return None
+    with _AUDIO_LOCK:
+        for cand in _local_candidates(rel):
+            try:
+                return zf.read("cache/res/" + cand)
+            except KeyError:
+                continue
+    return None
+
+
 class Handler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -259,6 +373,13 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _proxy(self, base, rel, ttl, method):
         rng = self.headers.get("Range")
+        # Голоса: отдаём из аудио-архива, апстрим не трогаем
+        if rel.endswith(".mp3") and base.startswith("https://assets"):
+            zdata = _audio_zip_read(rel)
+            if zdata is not None:
+                fp, status, extra = io.BytesIO(zdata), 200, {
+                    "X-Cache": "ZIP", "Content-Type": "audio/mpeg"}
+                return self._emit(fp, status, extra, rel, rng, method)
         try:
             try:
                 fp, status, extra = _upstream_fetch(base, rel, ttl, rng if method == "GET" else None)
@@ -305,6 +426,9 @@ class Handler(SimpleHTTPRequestHandler):
                     self.wfile.write(body)
                 return
 
+        return self._emit(fp, status, extra, rel, rng, method)
+
+    def _emit(self, fp, status, extra, rel, rng, method):
         try:
             try:
                 size = os.fstat(fp.fileno()).st_size
