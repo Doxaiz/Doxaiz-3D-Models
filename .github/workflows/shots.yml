@@ -1,0 +1,38 @@
+name: Shots (скриншоты)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "Ставит Playwright"
+        run: |
+          pip install -q playwright
+          playwright install chromium --with-deps
+
+      - name: "Поднимает сервер"
+        run: |
+          PORT=8123 python3 server.py > /tmp/srv.log 2>&1 &
+          sleep 3
+          curl -sf http://127.0.0.1:8123/ > /dev/null
+
+      - name: "Снимает экраны"
+        run: python3 shots.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots/
+          if-no-files-found: error
