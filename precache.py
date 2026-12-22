@@ -247,6 +247,10 @@ def collect():
             d = read_api(rel)
         except Exception:  # noqa: BLE001
             continue
+        # ответ API — {status, data}: раскладываем, иначе d.get("lines") и
+        # другие структурные ветки молча не срабатывают (голоса = 0 задач)
+        if isinstance(d, dict) and isinstance(d.get("data"), dict):
+            d = d["data"]
         # все image/... пути (портреты, иконки, головы скинов и т.п.)
         walk_strings(d, img_paths, key_filter=lambda k, v: v.startswith("image/"))
         # голоса
