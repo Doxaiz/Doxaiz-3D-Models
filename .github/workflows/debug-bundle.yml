@@ -1,0 +1,104 @@
+name: Debug (бандл)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Скачать api-часть
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download offline-cache -p doxaiz-cache-api.zip -O /tmp/api.zip
+          unzip -q -o /tmp/api.zip -d .
+
+      - name: Инспекция кэша API
+        run: |
+          python3 - <<'EOF'
+          import json, pathlib, sys
+          def notice(msg):
+              print(f"::notice::{msg}")
+          base = pathlib.Path('cache/api/servers/eu/characters')
+          for slug in ('kurumi-tokisaki', 'lotus', 'eclipse'):
+              p = base / f'{slug}.dat'
+              if not p.exists():
+                  notice(f"{slug}: ФАЙЛА НЕТ ({p})")
+                  continue
+              try:
+                  d = json.loads(p.read_text(encoding='utf-8'))
+              except Exception as e:
+                  notice(f"{slug}: PARSE ERROR {e}; head={p.read_text()[:150]!r}")
+                  continue
+              data = d.get('data') or {}
+              coats = data.get('coatings') or []
+              chibis = data.get('chibis') or []
+              models = [c.get('model') for c in coats] + [c.get('model') for c in chibis]
+              notice(f"{slug}: status={d.get('status')} size={p.stat().st_size} "
+                     f"coatings={len(coats)} chibis={len(chibis)} models={models[:4]}")
+          # сколько вообще деталей и сколько с моделями
+          n = m = 0
+          for f in base.glob('*.dat'):
+              n += 1
+              try:
+                  dd = json.loads(f.read_text(encoding='utf-8')).get('data') or {}
+              except Exception:
+                  continue
+              has = any(c.get('model') for c in (dd.get('coatings') or [])) or \
+                    any(c.get('model') for c in (dd.get('chibis') or []))
+              if has:
+                  m += 1
+          notice(f"всего деталей персонажей={n}, с моделями={m}")
+          EOF
+
+      - name: Мини-браузер: страница персонажа
+        run: |
+          pip install -q playwright
+          playwright install chromium --with-deps
+          PORT=8123 python3 server.py > /tmp/srv.log 2>&1 &
+          sleep 2
+          python3 -u - <<'EOF' || exit 1
+          from playwright.sync_api import sync_playwright
+          def notice(m):
+              print(f"::notice::{m}")
+          with sync_playwright() as pw:
+              b = pw.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage",
+                                           "--mute-audio", "--autoplay-policy=no-user-gesture-required"])
+              page = b.new_context(viewport={"width": 1360, "height": 900}).new_page()
+              page.on("console", lambda m: notice(f"console.{m.type}: {m.text[:200]}")
+                      if m.type in ("error", "warning") else None)
+              page.on("pageerror", lambda e: notice(f"pageerror: {str(e)[:300]}"))
+              page.goto("http://127.0.0.1:8123/#/constructs", wait_until="domcontentloaded")
+              page.wait_for_selector("#grid a.card", timeout=30000)
+              page.fill("#f-q", "kurumi")
+              page.wait_for_timeout(500)
+              notice(f"после фильтра карточек={page.locator('#grid a.card').count()}")
+              page.locator("#grid a.card").first.click()
+              page.wait_for_timeout(2500)
+              notice(f"hash={page.evaluate('location.hash')}")
+              h1 = page.locator("h1")
+              notice(f"h1_count={h1.count()} h1={h1.first.inner_text()[:80] if h1.count() else '-'}")
+              btn = page.locator('a.btn3d[href*="#/model/construct/"]')
+              notice(f"btn3d_count={btn.count()}")
+              actions = page.locator(".actions")
+              notice(f"actions_html={(actions.first.inner_html()[:300] if actions.count() else 'НЕТ .actions')}")
+              # прямой запрос API из браузера
+              j = page.evaluate("""async () => {
+                  const r = await fetch('/api/servers/eu/characters/kurumi-tokisaki');
+                  const t = await r.text();
+                  return {status: r.status, head: t.slice(0, 200), len: t.length};
+              }""")
+              notice(f"fetch API: status={j['status']} len={j['len']} head={j['head']!r}")
+              b.close()
+          EOF
