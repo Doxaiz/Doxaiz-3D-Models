@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Скриншоты сайта для визуальной диагностики (запускается на CI)."""
+import os
 import sys
 from pathlib import Path
 
@@ -20,6 +21,12 @@ def main() -> int:
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         ctx = browser.new_context(viewport={"width": 1600, "height": 1000})
+        springs = os.environ.get("SPRINGS", "1")
+        if springs == "0":
+            ctx.add_init_script(
+                "localStorage.setItem('huaxuViewerPrefs',"
+                " JSON.stringify({ springs: false }));")
+            print("::notice::SPRINGS=0")
         page = ctx.new_page()
         page.on("console", lambda m: console_log.append(f"[{m.type}] {m.text[:400]}"))
         page.on("pageerror", lambda e: console_log.append(f"[pageerror] {e}"))

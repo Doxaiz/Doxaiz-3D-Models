@@ -2,6 +2,11 @@ name: Shots (скриншоты)
 
 on:
   workflow_dispatch:
+    inputs:
+      springs:
+        description: "пружины включены (1) или выключены (0)"
+        required: false
+        default: "1"
 
 permissions:
   contents: write
@@ -29,6 +34,8 @@ jobs:
           curl -sf http://127.0.0.1:8123/ > /dev/null
 
       - name: "Снимает экраны"
+        env:
+          SPRINGS: ${{ inputs.springs || '1' }}
         run: python3 shots.py
 
       - uses: actions/upload-artifact@v4
