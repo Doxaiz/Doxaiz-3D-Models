@@ -233,11 +233,13 @@ export class SpringSystem {
     this.bind = new Map();
     for (const chain of this.chains) {
       for (const p of chain.particles) {
-        if (p.bone && !this.bind.has(p.bone)) {
-          this.bind.set(p.bone, {
-            position: p.bone.position.clone(),
-            quaternion: p.bone.quaternion.clone(),
-          });
+        for (const b of [p.bone, p.parentBone]) {
+          if (b && !this.bind.has(b)) {
+            this.bind.set(b, {
+              position: b.position.clone(),
+              quaternion: b.quaternion.clone(),
+            });
+          }
         }
       }
     }
@@ -370,6 +372,12 @@ export class SpringSystem {
       _tmp.subVectors(a.position, p.position);
       const c = _tmp.length();
       if (c > 0) p.position.addScaledVector(_tmp, (o - c) / c);
+      // Защита от «взрыва» цепочки: частица не уходит дальше 5 длин звена
+      // от эталонной позиции (иначе ошибка накапливается кадр за кадром).
+      _tmp.subVectors(p.position, p.rest);
+      const rd = _tmp.length();
+      const cap = o * 5 + 0.25;
+      if (rd > cap) p.position.copy(p.rest);
     }
   }
 
