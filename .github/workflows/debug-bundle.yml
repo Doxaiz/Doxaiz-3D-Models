@@ -62,7 +62,7 @@ jobs:
           notice(f"всего деталей персонажей={n}, с моделями={m}")
           EOF
 
-      - name: Мини-браузер: страница персонажа
+      - name: "Мини-браузер — страница персонажа"
         run: |
           pip install -q playwright
           playwright install chromium --with-deps
