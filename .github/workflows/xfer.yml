@@ -42,7 +42,7 @@ jobs:
               git commit -qm "xfer $name"
               git branch -M "$br"
               git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-              git push -q origin "$br"
+              git push -q -f origin "$br"
             )
             rm -rf /tmp/xb
             echo "PUSHED $br"
