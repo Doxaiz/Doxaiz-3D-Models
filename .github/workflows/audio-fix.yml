@@ -1,0 +1,65 @@
+name: Audio (дозакачка голосов)
+
+# Фикс следствия бага collect(): аудио-фаза в попытке5 скачала0 mp3.
+# Воркфлоу берёт api-часть релиза, дозакачивает все голосовые mp3,
+# пакует отдельный doxaiz-cache-audio.zip в релиз и режет его в ветку
+# xfer-doxaiz-cache-audio для забора через codeload.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: "Качает api-часть и дозакачивает голоса"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release download offline-cache -p doxaiz-cache-api.zip -O /tmp/api.zip
+          unzip -q -o /tmp/api.zip -d .
+          python3 precache.py --phases audio --workers 8
+
+      - name: "Собирает doxaiz-cache-audio.zip"
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          find cache/res/glb -name '*.mp3' > /tmp/mp3list.txt
+          n=$(wc -l < /tmp/mp3list.txt)
+          echo "mp3 найдено: $n"
+          test "$n" -gt 10000
+          zip -q dist/doxaiz-cache-audio.zip -@ < /tmp/mp3list.txt
+          ls -la dist/doxaiz-cache-audio.zip
+
+      - name: "Загружает в релиз и режет в ветку xfer"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload offline-cache dist/doxaiz-cache-audio.zip
+          rm -rf /tmp/xb
+          mkdir -p /tmp/xb
+          split -b 64m -d -a 2 dist/doxaiz-cache-audio.zip /tmp/xb/part-
+          (
+            cd /tmp/xb
+            git init -q .
+            git config user.email "xfer@doxaiz.local"
+            git config user.name "xfer"
+            git add part-*
+            git commit -qm "xfer doxaiz-cache-audio.zip"
+            git branch -M xfer-doxaiz-cache-audio
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            git push -q origin xfer-doxaiz-cache-audio
+          )
+          echo AUDIO_XFER_PUSHED
