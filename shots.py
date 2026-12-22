@@ -45,12 +45,12 @@ def main() -> int:
 
         # 3D-модель: загрузка + несколько кадров анимации
         page.locator('a.btn3d[href*="#/model/construct/"]').first.click()
-        page.wait_for_selector("#state-sel option", timeout=120_000)
+        page.wait_for_selector("#state-sel option", timeout=300_000)
         try:
             page.wait_for_function(
                 "() => { const o = document.getElementById('ovl');"
                 " return o && o.classList.contains('hidden'); }",
-                timeout=120_000)
+                timeout=300_000)
         except Exception as e:  # noqa: BLE001
             console_log.append(f"[wait] ovl: {e}")
         page.wait_for_timeout(2_000)
