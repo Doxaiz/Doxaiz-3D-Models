@@ -186,28 +186,11 @@ def test_model_3d(browser):
     """Персонаж → «3D-модели»: manifest.json + base.glb грузятся через прокси."""
     ctx, page = new_page(browser)
     try:
-        page.goto(BASE + "/#/constructs", wait_until="domcontentloaded")
-        page.wait_for_selector("#grid a.card", timeout=30_000)
-        page.fill("#f-q", "kurumi")
-        page.wait_for_selector("#grid a.card", timeout=30_000)
-        page.locator("#grid a.card").first.click()
-
-        # нужен персонаж с кнопкой 3D-моделей (пробуем до 8 карточек)
-        found = False
+        # детерминированный переход на персонажа с моделями (kurumi: 87/87
+        # деталей с model — проверено отладочным прогоном: btn3d рендерится)
+        page.goto(BASE + "/#/constructs/kurumi-tokisaki", wait_until="domcontentloaded")
         page.wait_for_selector("h1", timeout=30_000)
-        for _ in range(8):
-            btn = page.locator('a.btn3d[href*="#/model/construct/"]')
-            if btn.count():
-                found = True
-                break
-            page.goto(BASE + "/#/constructs", wait_until="domcontentloaded")
-            page.wait_for_selector("#grid a.card", timeout=30_000)
-            n = card_count(page)
-            i = getattr(test_model_3d, "_i", 0)
-            test_model_3d._i = i + 1
-            page.locator("#grid a.card").nth(min(i, n - 1)).click()
-            page.wait_for_selector("h1", timeout=30_000)
-        assert found, "ни один персонаж не имеет кнопки «3D-модели»"
+        page.wait_for_selector('a.btn3d[href*="#/model/construct/"]', timeout=30_000)
 
         page.locator('a.btn3d[href*="#/model/construct/"]').first.click()
         page.wait_for_selector("#rail .film-item", timeout=30_000)
@@ -271,7 +254,8 @@ def test_voices(browser):
                }""",
             timeout=60_000)
         assert mp3["url"], "аудио-запрос не ушёл на /res/"
-        assert mp3["status"] == 200, f"mp3: HTTP {mp3['status']}"
+        # локальный кэш отдаёт mp3 с Range →206 (в прокси без Range —200)
+        assert mp3["status"] in (200, 206), f"mp3: HTTP {mp3['status']}"
     finally:
         ctx.close()
 
