@@ -1,0 +1,55 @@
+name: E2E (офлайн-бандл)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Скачать и распаковать бандл (частями, zip удаляется сразу)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          df -h / | tail -1
+          gh release view offline-cache --json assets --jq '.assets[].name' > /tmp/assets.txt
+          wc -l /tmp/assets.txt
+          while read -r a; do
+            echo "== $a =="
+            gh release download offline-cache -p "$a" -O "/tmp/$a"
+            unzip -q -o "/tmp/$a" -d .
+            rm -f "/tmp/$a"
+          done < /tmp/assets.txt
+          df -h / | tail -1
+          du -sh cache
+
+      - name: Playwright
+        run: |
+          pip install playwright
+          playwright install chromium --with-deps
+
+      - name: Сервер + E2E-сьют
+        run: |
+          PORT=8123 python3 server.py > /tmp/srv.log 2>&1 &
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8123/ || true)
+            [ "$code" = "200" ] && break
+            sleep 1
+          done
+          python3 -u test_browser.py http://127.0.0.1:8123 > /tmp/e2e.log 2>&1 || {
+            echo "::error::E2E-сьют не прошёл — детали:";
+            grep -E '^\[(PASS|FAIL)\]|AssertionError|TimeoutError|Error:' /tmp/e2e.log | head -40 | sed 's/^/::error::/';
+            exit 1;
+          }
+          tail -20 /tmp/e2e.log
