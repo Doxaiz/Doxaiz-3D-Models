@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   shots:
@@ -37,3 +37,26 @@ jobs:
           name: shots
           path: shots/
           if-no-files-found: warn
+
+      - name: "Пушит снимки в ветку shots-snapshot"
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -d shots ] && [ -n "$(ls -A shots)" ]; then
+            rm -rf /tmp/sh
+            mkdir -p /tmp/sh
+            cp -r shots /tmp/sh/
+            cd /tmp/sh
+            git init -q .
+            git config user.email "shots@doxaiz.local"
+            git config user.name "shots"
+            git add -A
+            git commit -qm "shots run $GITHUB_RUN_ID"
+            git branch -M shots-snapshot
+            git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            git push -f origin shots-snapshot
+            echo PUSHED
+          else
+            echo "нет снимков"
+          fi

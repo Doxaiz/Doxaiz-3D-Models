@@ -197,6 +197,7 @@ export class ModelViewer {
     this.dir.shadow.camera.near = 0.1;
     this.dir.shadow.camera.far = 30;
     this.dir.shadow.bias = -0.0004;
+    this.dir.shadow.normalBias = 0.025; // полосы shadow-acne на скинах
     this.scene.add(this.dir);
     this.scene.add(this.dir.target);
 
@@ -342,10 +343,24 @@ export class ModelViewer {
       gltf.scene.updateMatrixWorld(true);
 
       // тени: кастят всё, кроме нод с extras.castsShadow === false
+      const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
       gltf.scene.traverse((o) => {
         if (o.isMesh || o.isSkinnedMesh) {
           o.castShadow = true;
           o.receiveShadow = false;
+          // скиннинг ломает границы бокса → меш исчезал/мигал при анимации
+          if (o.isSkinnedMesh) o.frustumCulled = false;
+        }
+        // резкость текстур под любым углом (иначе мерцание/«артефакты»)
+        const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+        for (const m of mats) {
+          if (!m) continue;
+          for (const v of Object.values(m)) {
+            if (v && v.isTexture && v.anisotropy !== maxAniso) {
+              v.anisotropy = maxAniso;
+              v.needsUpdate = true;
+            }
+          }
         }
       });
       json.nodes?.forEach((n, i) => {
@@ -710,6 +725,9 @@ export class ModelViewer {
     this.dir.shadow.camera.top = r;
     this.dir.shadow.camera.bottom = -r;
     this.dir.shadow.camera.updateProjectionMatrix();
+    // normalBias пропорционален размеру модели — без этого большие модели
+    // получают полосы shadow-acne, а мелкие — паразитный «парящий» контур
+    this.dir.shadow.normalBias = Math.min(0.12, Math.max(0.02, maxDim * 0.02));
     this._lightPitch = (this.extras?.selfShadow?.pitch ?? 35) * Math.PI / 180;
     this._placeLight(center, maxDim);
   }
